@@ -95,6 +95,9 @@ jobs:
           print('健康状态已更新:', new)
           PY
 
+      - name: 生成首屏预览和数据版本
+        run: python scripts/build_preview.py
+
       - name: 检查是否有变更
         id: verify
         run: |

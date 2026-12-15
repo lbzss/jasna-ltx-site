@@ -10,19 +10,19 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
 
-async function grab(url, extraHeaders) {
+async function grab(url, timeout) {
   return fetch(url, {
     headers: {
       'User-Agent': UA,
       Referer: 'https://javdb.com/',
       Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-      ...(extraHeaders || {}),
     },
+    signal: AbortSignal.timeout(timeout),
     cf: { cacheEverything: true, cacheTtl: 604800 },
   });
 }
 
-export async function onRequestGet({ request }) {
+export async function onRequestGet({ request, waitUntil }) {
   const url = new URL(request.url);
   const target = url.searchParams.get('u') || '';
   if (!target) return new Response('missing u', { status: 400 });
@@ -48,13 +48,19 @@ export async function onRequestGet({ request }) {
   }
   tries.push(target);
 
+  const cache = caches.default;
+  const key = new Request(request.url);
+  const cached = await cache.match(key).catch(() => null);
+  if (cached) return cached;
   for (const u of tries) {
     try {
-      const r = await grab(u);
-      if (!r.ok) continue;
-      const body = await r.arrayBuffer();
+      const r = await grab(u, u === target ? 8000 : 4000);
       const type = r.headers.get('content-type') || 'image/jpeg';
-      return new Response(body, {
+      if (!r.ok || !type.startsWith('image/')) {
+        await r.body?.cancel();
+        continue;
+      }
+      const response = new Response(r.body, {
         status: 200,
         headers: {
           'Content-Type': type,
@@ -62,6 +68,8 @@ export async function onRequestGet({ request }) {
           'Access-Control-Allow-Origin': '*',
         },
       });
+      waitUntil(cache.put(key, response.clone()).catch(() => {}));
+      return response;
     } catch (e) {
       // try next
     }
